@@ -1,0 +1,1277 @@
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
+local player = Players.LocalPlayer
+local gui = player:WaitForChild("PlayerGui")
+
+local WORDS_URLS = {
+    "https://raw.githubusercontent.com/Null-ScriptX/Word-ScriptV2.2/main/words_part1.txt",
+    "https://raw.githubusercontent.com/Null-ScriptX/Word-ScriptV2.2/main/words_part2.txt",
+    "https://raw.githubusercontent.com/Null-ScriptX/Word-ScriptV2.2/main/words_part3.txt",
+    "https://raw.githubusercontent.com/Null-ScriptX/Word-ScriptV2.2/main/words_part4.txt",
+    "https://raw.githubusercontent.com/Null-ScriptX/Word-ScriptV2.2/main/words_part5.txt",
+}
+
+local words = {}
+
+local specialWords = {"륨","늄","듐","튬","슘","귬","윰","긋","뜯","쁨","끔","쯤","쿰","뮴",
+"펌","폼","푼","빔","밈","짐","릭","픽","닉","킥","벡","택","렉",
+"큭","쿡","툭","잼","젬","짬","렁","룽","융","꾹","즉","쾅","뮴",
+"퓸","븀","톤","쨤","윕","녘","꾹","즉","쾅","쨔","긶","돓","듸"}
+
+local CUSTOM_CHAT_BOX_PATH = nil
+local AUTO_SUBMIT_ON_CLICK = true
+local TYPE_DELAY_FAST = 0.04
+local TYPE_DELAY_SLOW = 0.2
+local TYPE_DELAY = TYPE_DELAY_FAST
+
+local HOVER_SOUND_ID  = "rbxassetid://10066931761"
+local CLICK_SOUND_ID  = "rbxassetid://10066968815"
+-- ★ 배경 이미지 — 원본과 동일한 ID 유지
+local BG_IMAGE_ID     = "rbxassetid://11913432979"
+
+local isMobile = UIS.TouchEnabled and not UIS.KeyboardEnabled
+local MAIN_FRAME_SIZE = isMobile and UDim2.new(0,320,0,420) or UDim2.new(0,470,0,570)
+local INTRO_HEIGHT    = 130
+
+-- ══════════════════════════════════════
+--  색상 팔레트 (사이버펑크)
+-- ══════════════════════════════════════
+local C = {
+    bg          = Color3.fromRGB(5,  5,  12),
+    panel       = Color3.fromRGB(10, 10, 22),
+    card        = Color3.fromRGB(12, 12, 26),
+    cardSpecial = Color3.fromRGB(18, 8,  30),
+    neonCyan    = Color3.fromRGB(0,  230,255),
+    neonPurple  = Color3.fromRGB(180,0,  255),
+    neonPink    = Color3.fromRGB(255,0,  140),
+    neonYellow  = Color3.fromRGB(255,240,0),
+    textMain    = Color3.fromRGB(220,240,255),
+    textDim     = Color3.fromRGB(80, 100,140),
+    textSpecial = Color3.fromRGB(220,160,255),
+    btnActive   = Color3.fromRGB(0,  200,255),
+    btnDim      = Color3.fromRGB(20, 20, 40),
+    stroke      = Color3.fromRGB(0,  180,255),
+    strokeSpec  = Color3.fromRGB(200,0,  255),
+}
+
+-- ══════════════════════════════════════
+--  헬퍼
+-- ══════════════════════════════════════
+local function findDescendantTextBox(root, nameContains)
+    for _, inst in ipairs(root:GetDescendants()) do
+        if inst:IsA("TextBox") then
+            if not nameContains or string.find(string.lower(inst.Name), nameContains) then
+                return inst
+            end
+        end
+    end
+end
+
+local function resolveCustomPath()
+    if not CUSTOM_CHAT_BOX_PATH then return nil end
+    local current = player:WaitForChild("PlayerGui")
+    for _, name in ipairs(CUSTOM_CHAT_BOX_PATH) do
+        current = current:FindFirstChild(name)
+        if not current then return nil end
+    end
+    if current and current:IsA("TextBox") then return current end
+end
+
+local function findChatBox()
+    local custom = resolveCustomPath()
+    if custom then return custom end
+    local playerGui = player:WaitForChild("PlayerGui")
+    local typeFrame = playerGui:FindFirstChild("TypeFrame", true)
+    if typeFrame then
+        local tb = typeFrame:FindFirstChild("TextBox")
+        if tb and tb:IsA("TextBox") then return tb end
+        local tb2 = findDescendantTextBox(typeFrame)
+        if tb2 then return tb2 end
+    end
+    local box1 = findDescendantTextBox(playerGui, "chatbar")
+    if box1 then return box1 end
+    local chatGui = playerGui:FindFirstChild("Chat")
+    if chatGui then
+        local box2 = findDescendantTextBox(chatGui)
+        if box2 then return box2 end
+    end
+    local ok, box3 = pcall(function()
+        local CoreGui = game:GetService("CoreGui")
+        local b = findDescendantTextBox(CoreGui, "chatbar")
+        if not b then
+            local chatFolder = CoreGui:FindFirstChild("Chat", true)
+            if chatFolder then b = findDescendantTextBox(chatFolder) end
+        end
+        return b
+    end)
+    if ok and box3 then return box3 end
+end
+
+local function splitUtf8Chars(str)
+    local chars = {}
+    for _, cp in utf8.codes(str) do table.insert(chars, utf8.char(cp)) end
+    return chars
+end
+
+local activeTypingToken = nil
+local function typeTextIntoBox(chatBox, text, onDone)
+    local myToken = {}
+    activeTypingToken = myToken
+    task.spawn(function()
+        chatBox.Text = ""
+        for _, ch in ipairs(splitUtf8Chars(text)) do
+            if activeTypingToken ~= myToken then return end
+            chatBox.Text = chatBox.Text .. ch
+            task.wait(TYPE_DELAY)
+        end
+        if activeTypingToken == myToken and onDone then onDone() end
+    end)
+end
+
+-- ══════════════════════════════════════
+--  ScreenGui
+-- ══════════════════════════════════════
+local screen = Instance.new("ScreenGui")
+screen.Name          = "AutoCompleteUI"
+screen.ResetOnSpawn  = false
+screen.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+screen.Parent        = gui
+
+local hoverSound = Instance.new("Sound")
+hoverSound.SoundId = HOVER_SOUND_ID; hoverSound.Volume = 0.4; hoverSound.Parent = screen
+local clickSound = Instance.new("Sound")
+clickSound.SoundId = CLICK_SOUND_ID; clickSound.Volume = 0.4; clickSound.Parent = screen
+local function playSound(s) s:Stop(); s:Play() end
+
+-- ══════════════════════════════════════
+--  파티클 스파클 (캔버스 레이어)
+-- ══════════════════════════════════════
+-- 배경에 떠다니는 사이버 파티클을 Frame+ImageLabel로 구현
+local particleCanvas = Instance.new("Frame")
+particleCanvas.Size               = UDim2.new(1,0,1,0)
+particleCanvas.BackgroundTransparency = 1
+particleCanvas.ZIndex             = 2
+particleCanvas.ClipsDescendants   = true
+particleCanvas.Name               = "ParticleCanvas"
+-- parent는 메인프레임 생성 후 설정
+
+local particlePool = {}
+local PARTICLE_COUNT = 28
+
+local function makeParticle()
+    local dot = Instance.new("Frame")
+    dot.Size              = UDim2.new(0, math.random(2,4), 0, math.random(2,4))
+    dot.Position          = UDim2.new(math.random(), 0, math.random(), 0)
+    dot.BackgroundColor3  = ({C.neonCyan, C.neonPurple, C.neonPink})[math.random(1,3)]
+    dot.BackgroundTransparency = math.random(50,80)/100
+    dot.BorderSizePixel   = 0
+    dot.ZIndex            = 2
+    dot.Parent            = particleCanvas
+    local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(1,0); c.Parent = dot
+
+    local speedX = (math.random()-0.5) * 0.0004
+    local speedY = -math.random(1,3)*0.0002
+    local life   = math.random(60,180)
+    return {dot=dot, speedX=speedX, speedY=speedY, life=life, age=0}
+end
+
+for i = 1, PARTICLE_COUNT do
+    particlePool[i] = makeParticle()
+end
+
+-- ══════════════════════════════════════
+--  메인 프레임
+-- ══════════════════════════════════════
+local frame = Instance.new("Frame")
+frame.Size              = UDim2.new(0,470,0,INTRO_HEIGHT)
+frame.AnchorPoint       = Vector2.new(0.5,0.5)
+frame.Position          = UDim2.new(0.5,0,0.5,0)
+frame.BackgroundColor3  = C.bg
+frame.BorderSizePixel   = 0
+frame.ClipsDescendants  = true
+frame.Parent            = screen
+
+-- 크기 제약
+local sizeConstraint = Instance.new("UISizeConstraint")
+sizeConstraint.MaxSize = Vector2.new(490,620)
+sizeConstraint.MinSize = Vector2.new(300,INTRO_HEIGHT)
+sizeConstraint.Parent  = frame
+
+local mainCorner = Instance.new("UICorner")
+mainCorner.CornerRadius = UDim.new(0,18)
+mainCorner.Parent = frame
+
+-- 네온 외곽선 (사이버펑크 듀얼 컬러)
+local frameStroke = Instance.new("UIStroke")
+frameStroke.Color       = C.neonCyan
+frameStroke.Thickness   = 1.5
+frameStroke.Transparency = 0.2
+frameStroke.Parent      = frame
+
+-- ══════════════════════════════════════
+--  ★ 배경 이미지 — 실제로 보이게 수정
+--    ZIndex 낮게, ImageTransparency 줄임
+-- ══════════════════════════════════════
+local bgImage = Instance.new("ImageLabel")
+bgImage.Size               = UDim2.new(1,0,1,0)
+bgImage.Position           = UDim2.new(0,0,0,0)
+bgImage.BackgroundTransparency = 1
+bgImage.Image              = BG_IMAGE_ID
+bgImage.ImageTransparency  = 0.55   -- 원본보다 선명하게
+bgImage.ImageColor3        = Color3.fromRGB(80,180,255)  -- 사이버 블루 틴트
+bgImage.ScaleType          = Enum.ScaleType.Crop
+bgImage.ZIndex             = 1
+bgImage.Parent             = frame
+local bgImageCorner = Instance.new("UICorner")
+bgImageCorner.CornerRadius = UDim.new(0,18)
+bgImageCorner.Parent = bgImage
+
+-- 배경 그라디언트 오버레이 (사이버 그라디언트)
+local bgOverlay = Instance.new("Frame")
+bgOverlay.Size                  = UDim2.new(1,0,1,0)
+bgOverlay.BackgroundColor3      = C.bg
+bgOverlay.BackgroundTransparency = 0.25
+bgOverlay.BorderSizePixel       = 0
+bgOverlay.ZIndex                = 2
+bgOverlay.Parent                = frame
+local bgOverlayCorner = Instance.new("UICorner")
+bgOverlayCorner.CornerRadius = UDim.new(0,18)
+bgOverlayCorner.Parent = bgOverlay
+
+-- 위→아래 그라디언트
+local bgGradient = Instance.new("UIGradient")
+bgGradient.Color = ColorSequence.new({
+    ColorSequenceKeypoint.new(0,   Color3.fromRGB(0,20,40)),
+    ColorSequenceKeypoint.new(0.4, Color3.fromRGB(5,5,15)),
+    ColorSequenceKeypoint.new(1,   Color3.fromRGB(20,0,35)),
+})
+bgGradient.Rotation = 135
+bgGradient.Parent   = bgOverlay
+
+-- 파티클 캔버스 부착
+particleCanvas.Parent = frame
+
+-- ══════════════════════════════════════
+--  스캔라인 효과 (사이버펑크 감성)
+-- ══════════════════════════════════════
+local scanLine = Instance.new("Frame")
+scanLine.Size               = UDim2.new(1,0,0,2)
+scanLine.Position           = UDim2.new(0,0,-0.02,0)
+scanLine.BackgroundColor3   = C.neonCyan
+scanLine.BackgroundTransparency = 0.7
+scanLine.BorderSizePixel    = 0
+scanLine.ZIndex             = 50
+scanLine.Parent             = frame
+
+-- ══════════════════════════════════════
+--  드래그 영역
+-- ══════════════════════════════════════
+local dragArea = Instance.new("Frame")
+dragArea.Size               = UDim2.new(1,0,0,60)
+dragArea.BackgroundTransparency = 1
+dragArea.ZIndex             = 30
+dragArea.Parent             = frame
+
+-- ══════════════════════════════════════
+--  타이틀 영역
+-- ══════════════════════════════════════
+-- 타이틀 글로우 배경
+local titleGlow = Instance.new("Frame")
+titleGlow.Size               = UDim2.new(0,200,0,32)
+titleGlow.Position           = UDim2.new(0,14,0,12)
+titleGlow.BackgroundColor3   = C.neonCyan
+titleGlow.BackgroundTransparency = 0.88
+titleGlow.BorderSizePixel    = 0
+titleGlow.ZIndex             = 20
+titleGlow.Parent             = frame
+local tgCorner = Instance.new("UICorner"); tgCorner.CornerRadius = UDim.new(0,6); tgCorner.Parent = titleGlow
+local tgGrad = Instance.new("UIGradient")
+tgGrad.Color = ColorSequence.new(C.neonCyan, C.neonPurple)
+tgGrad.Rotation = 90; tgGrad.Parent = titleGlow
+
+-- 접두 태그 "[SYS]"
+local titleTag = Instance.new("TextLabel")
+titleTag.Size               = UDim2.new(0,50,0,18)
+titleTag.Position           = UDim2.new(0,18,0,14)
+titleTag.BackgroundTransparency = 1
+titleTag.Text               = "[SYS]"
+titleTag.Font               = Enum.Font.Code
+titleTag.TextSize           = 12
+titleTag.TextColor3         = C.neonCyan
+titleTag.TextXAlignment     = Enum.TextXAlignment.Left
+titleTag.ZIndex             = 25
+titleTag.Parent             = frame
+
+local title = Instance.new("TextLabel")
+title.Size              = UDim2.new(1,-70,0,28)
+title.Position          = UDim2.new(0,18,0,26)
+title.BackgroundTransparency = 1
+title.Text              = "끝말잇기  V2.3"
+title.Font              = Enum.Font.GothamBold
+title.TextSize          = 22
+title.TextColor3        = C.textMain
+title.TextXAlignment    = Enum.TextXAlignment.Left
+title.ZIndex            = 25
+title.Parent            = frame
+
+-- 타이틀 네온 언더라인 (듀얼 컬러)
+local titleLine1 = Instance.new("Frame")
+titleLine1.Size             = UDim2.new(0,160,0,2)
+titleLine1.Position         = UDim2.new(0,18,0,52)
+titleLine1.BackgroundColor3 = C.neonCyan
+titleLine1.BorderSizePixel  = 0
+titleLine1.ZIndex           = 25
+titleLine1.Parent           = frame
+local tl1c = Instance.new("UICorner"); tl1c.CornerRadius = UDim.new(1,0); tl1c.Parent = titleLine1
+local tl1g = Instance.new("UIGradient")
+tl1g.Color    = ColorSequence.new(C.neonCyan, C.neonPurple)
+tl1g.Rotation = 0; tl1g.Parent = titleLine1
+
+-- ══════════════════════════════════════
+--  메뉴 탭
+-- ══════════════════════════════════════
+local menuBar = Instance.new("Frame")
+menuBar.Size                = UDim2.new(1,-32,0,32)
+menuBar.Position            = UDim2.new(0,16,0,56)
+menuBar.BackgroundTransparency = 1
+menuBar.ZIndex              = 25
+menuBar.Parent              = frame
+
+local function makeMenuTab(text, xPos, isActive)
+    local btn = Instance.new("TextButton")
+    btn.Size                = UDim2.new(0,74,1,0)
+    btn.Position            = UDim2.new(0,xPos,0,0)
+    btn.BackgroundColor3    = isActive and C.neonCyan or C.btnDim
+    btn.BackgroundTransparency = isActive and 0.15 or 0.5
+    btn.Text                = text
+    btn.Font                = Enum.Font.GothamBold
+    btn.TextSize            = 14
+    btn.TextColor3          = isActive and C.neonCyan or C.textDim
+    btn.ZIndex              = 26
+    btn.Parent              = menuBar
+    local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0,10); c.Parent = btn
+    local s = Instance.new("UIStroke")
+    s.Color       = isActive and C.neonCyan or C.textDim
+    s.Thickness   = 1
+    s.Transparency = isActive and 0.3 or 0.8
+    s.Parent = btn
+    return btn, s
+end
+
+local mainTab,    mainTabStroke    = makeMenuTab("메인", 0,   true)
+local settingTab, settingTabStroke = makeMenuTab("설정", 82,  false)
+
+-- ══════════════════════════════════════
+--  검색창
+-- ══════════════════════════════════════
+local searchContainer = Instance.new("Frame")
+searchContainer.Size               = UDim2.new(1,-32,0,42)
+searchContainer.Position           = UDim2.new(0,16,0,100)
+searchContainer.BackgroundColor3   = C.panel
+searchContainer.BackgroundTransparency = 0.3
+searchContainer.BorderSizePixel    = 0
+searchContainer.ZIndex             = 25
+searchContainer.Parent             = frame
+local scCorner = Instance.new("UICorner"); scCorner.CornerRadius = UDim.new(0,10); scCorner.Parent = searchContainer
+local scStroke = Instance.new("UIStroke"); scStroke.Color = C.neonCyan; scStroke.Thickness = 1; scStroke.Transparency = 0.5; scStroke.Parent = searchContainer
+
+-- 검색창 안 왼쪽 아이콘 느낌 ">"
+local searchPrompt = Instance.new("TextLabel")
+searchPrompt.Size               = UDim2.new(0,20,1,0)
+searchPrompt.Position           = UDim2.new(0,10,0,0)
+searchPrompt.BackgroundTransparency = 1
+searchPrompt.Text               = ">"
+searchPrompt.Font               = Enum.Font.Code
+searchPrompt.TextSize           = 16
+searchPrompt.TextColor3         = C.neonCyan
+searchPrompt.ZIndex             = 27
+searchPrompt.Parent             = searchContainer
+
+local box = Instance.new("TextBox")
+box.Size                = UDim2.new(1,-78,1,0)
+box.Position            = UDim2.new(0,32,0,0)
+box.PlaceholderText     = "검색어 입력..."
+box.Text                = ""
+box.Font                = Enum.Font.Code
+box.TextSize            = 15
+box.TextColor3          = C.neonCyan
+box.PlaceholderColor3   = C.textDim
+box.BackgroundTransparency = 1
+box.ClearTextOnFocus    = false
+box.TextXAlignment      = Enum.TextXAlignment.Left
+box.ZIndex              = 27
+box.Parent              = searchContainer
+
+local searchButton = Instance.new("TextButton")
+searchButton.Size               = UDim2.new(0,52,0,30)
+searchButton.Position           = UDim2.new(1,-58,0.5,-15)
+searchButton.BackgroundColor3   = C.neonCyan
+searchButton.BackgroundTransparency = 0.1
+searchButton.Text               = "검색"
+searchButton.Font               = Enum.Font.GothamBold
+searchButton.TextSize           = 13
+searchButton.TextColor3         = C.bg
+searchButton.ZIndex             = 28
+searchButton.Parent             = searchContainer
+local sbCorner = Instance.new("UICorner"); sbCorner.CornerRadius = UDim.new(0,7); sbCorner.Parent = searchButton
+
+-- ══════════════════════════════════════
+--  카테고리 탭 바
+-- ══════════════════════════════════════
+local currentCategory = "단어"
+
+local categoryBar = Instance.new("Frame")
+categoryBar.Size                = UDim2.new(1,-32,0,28)
+categoryBar.Position            = UDim2.new(0,16,0,154)
+categoryBar.BackgroundTransparency = 1
+categoryBar.ZIndex              = 25
+categoryBar.Parent              = frame
+
+local tabIndicator = Instance.new("Frame")
+tabIndicator.Size               = UDim2.new(0,36,0,2)
+tabIndicator.Position           = UDim2.new(0,3,1,-2)
+tabIndicator.BackgroundColor3   = C.neonCyan
+tabIndicator.BorderSizePixel    = 0
+tabIndicator.ZIndex             = 26
+tabIndicator.Parent             = categoryBar
+local tiCorner = Instance.new("UICorner"); tiCorner.CornerRadius = UDim.new(1,0); tiCorner.Parent = tabIndicator
+local tiGrad = Instance.new("UIGradient"); tiGrad.Color = ColorSequence.new(C.neonCyan, C.neonPurple); tiGrad.Rotation = 0; tiGrad.Parent = tabIndicator
+
+local function makeCatTab(text, xPos, isActive)
+    local btn = Instance.new("TextButton")
+    btn.Size                = UDim2.new(0,58,1,0)
+    btn.Position            = UDim2.new(0,xPos,0,0)
+    btn.BackgroundTransparency = 1
+    btn.Text                = text
+    btn.Font                = Enum.Font.GothamBold
+    btn.TextSize            = 13
+    btn.TextColor3          = isActive and C.neonCyan or C.textDim
+    btn.ZIndex              = 26
+    btn.Parent              = categoryBar
+    return btn
+end
+
+local wordTab       = makeCatTab("단어",  0,   true)
+local oneShotTab    = makeCatTab("한 방", 62,  false)
+local longTab       = makeCatTab("긴거",  128, false)
+local botCategoryTab= makeCatTab("자동",  194, false)
+
+-- 구분선 (네온)
+local divider = Instance.new("Frame")
+divider.Size                = UDim2.new(1,-32,0,1)
+divider.Position            = UDim2.new(0,16,0,186)
+divider.BackgroundColor3    = C.neonCyan
+divider.BackgroundTransparency = 0.7
+divider.BorderSizePixel     = 0
+divider.ZIndex              = 25
+divider.Parent              = frame
+local divGrad = Instance.new("UIGradient")
+divGrad.Color    = ColorSequence.new({
+    ColorSequenceKeypoint.new(0,C.neonCyan),
+    ColorSequenceKeypoint.new(0.5,C.neonPurple),
+    ColorSequenceKeypoint.new(1,C.neonPink),
+})
+divGrad.Rotation = 0; divGrad.Parent = divider
+
+-- ══════════════════════════════════════
+--  스크롤 프레임
+-- ══════════════════════════════════════
+local scrolling = Instance.new("ScrollingFrame")
+scrolling.Size                  = UDim2.new(1,-32,1,-204)
+scrolling.Position              = UDim2.new(0,16,0,196)
+scrolling.BackgroundTransparency = 1
+scrolling.BorderSizePixel       = 0
+scrolling.CanvasSize            = UDim2.new(0,0,0,0)
+scrolling.ScrollBarThickness    = 3
+scrolling.ScrollBarImageColor3  = C.neonCyan
+scrolling.ZIndex                = 25
+scrolling.Parent                = frame
+
+local layout = Instance.new("UIListLayout")
+layout.Padding      = UDim.new(0,7)
+layout.SortOrder    = Enum.SortOrder.LayoutOrder
+layout.Parent       = scrolling
+
+-- ══════════════════════════════════════
+--  자동 입력 프레임
+-- ══════════════════════════════════════
+local botFrame = Instance.new("Frame")
+botFrame.Size               = UDim2.new(1,-32,1,-204)
+botFrame.Position           = UDim2.new(0,16,0,196)
+botFrame.BackgroundTransparency = 1
+botFrame.Visible            = false
+botFrame.ZIndex             = 25
+botFrame.Parent             = frame
+
+local autoItemFrame = Instance.new("Frame")
+autoItemFrame.Size              = UDim2.new(1,0,0,56)
+autoItemFrame.BackgroundColor3  = C.card
+autoItemFrame.BackgroundTransparency = 0.1
+autoItemFrame.BorderSizePixel   = 0
+autoItemFrame.ZIndex            = 26
+autoItemFrame.Parent            = botFrame
+local aifCorner = Instance.new("UICorner"); aifCorner.CornerRadius = UDim.new(0,10); aifCorner.Parent = autoItemFrame
+local aifStroke = Instance.new("UIStroke"); aifStroke.Color = C.neonPurple; aifStroke.Thickness = 1; aifStroke.Transparency = 0.4; aifStroke.Parent = autoItemFrame
+
+local autoTextLabel = Instance.new("TextLabel")
+autoTextLabel.Size              = UDim2.new(1,-120,1,0)
+autoTextLabel.Position          = UDim2.new(0,16,0,0)
+autoTextLabel.BackgroundTransparency = 1
+autoTextLabel.Text              = "자동 입력  (Beta)"
+autoTextLabel.Font              = Enum.Font.GothamMedium
+autoTextLabel.TextSize          = 14
+autoTextLabel.TextColor3        = C.textMain
+autoTextLabel.TextXAlignment    = Enum.TextXAlignment.Left
+autoTextLabel.ZIndex            = 27
+autoTextLabel.Parent            = autoItemFrame
+
+local autoToggleBtn = Instance.new("TextButton")
+autoToggleBtn.Size              = UDim2.new(0,76,0,30)
+autoToggleBtn.Position          = UDim2.new(1,-88,0.5,-15)
+autoToggleBtn.BackgroundColor3  = C.btnDim
+autoToggleBtn.TextColor3        = C.textDim
+autoToggleBtn.Text              = "켜기"
+autoToggleBtn.Font              = Enum.Font.GothamBold
+autoToggleBtn.TextSize          = 13
+autoToggleBtn.ZIndex            = 28
+autoToggleBtn.Parent            = autoItemFrame
+local atCorner = Instance.new("UICorner"); atCorner.CornerRadius = UDim.new(0,8); atCorner.Parent = autoToggleBtn
+local atStroke = Instance.new("UIStroke"); atStroke.Color = C.neonPurple; atStroke.Thickness = 1; atStroke.Transparency = 0.4; atStroke.Parent = autoToggleBtn
+
+-- ══════════════════════════════════════
+--  설정 프레임
+-- ══════════════════════════════════════
+local settingsFrame = Instance.new("Frame")
+settingsFrame.Size              = UDim2.new(1,-32,1,-108)
+settingsFrame.Position          = UDim2.new(0,16,0,100)
+settingsFrame.BackgroundTransparency = 1
+settingsFrame.Visible           = false
+settingsFrame.ZIndex            = 25
+settingsFrame.Parent            = frame
+
+local speedItemFrame = Instance.new("Frame")
+speedItemFrame.Size             = UDim2.new(1,0,0,56)
+speedItemFrame.BackgroundColor3 = C.card
+speedItemFrame.BackgroundTransparency = 0.1
+speedItemFrame.BorderSizePixel  = 0
+speedItemFrame.ZIndex           = 26
+speedItemFrame.Parent           = settingsFrame
+local sifCorner = Instance.new("UICorner"); sifCorner.CornerRadius = UDim.new(0,10); sifCorner.Parent = speedItemFrame
+local sifStroke = Instance.new("UIStroke"); sifStroke.Color = C.neonCyan; sifStroke.Thickness = 1; sifStroke.Transparency = 0.4; sifStroke.Parent = speedItemFrame
+
+local speedTextLabel = Instance.new("TextLabel")
+speedTextLabel.Size             = UDim2.new(1,-160,1,0)
+speedTextLabel.Position         = UDim2.new(0,16,0,0)
+speedTextLabel.BackgroundTransparency = 1
+speedTextLabel.Text             = "타이핑 속도"
+speedTextLabel.Font             = Enum.Font.GothamMedium
+speedTextLabel.TextSize         = 14
+speedTextLabel.TextColor3       = C.textMain
+speedTextLabel.TextXAlignment   = Enum.TextXAlignment.Left
+speedTextLabel.ZIndex           = 27
+speedTextLabel.Parent           = speedItemFrame
+
+local function makeSpeedBtn(text, xOff, isActive)
+    local btn = Instance.new("TextButton")
+    btn.Size                = UDim2.new(0,60,0,30)
+    btn.Position            = UDim2.new(1,xOff,0.5,-15)
+    btn.BackgroundColor3    = isActive and C.neonCyan or C.btnDim
+    btn.BackgroundTransparency = isActive and 0.1 or 0.5
+    btn.TextColor3          = isActive and C.bg or C.textDim
+    btn.Text                = text
+    btn.Font                = Enum.Font.GothamBold
+    btn.TextSize            = 13
+    btn.ZIndex              = 27
+    btn.Parent              = speedItemFrame
+    local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0,8); c.Parent = btn
+    local s = Instance.new("UIStroke"); s.Color = C.neonCyan; s.Thickness = 1; s.Transparency = 0.4; s.Parent = btn
+    return btn
+end
+
+local fastSpeedBtn = makeSpeedBtn("Fast", -136, true)
+local slowSpeedBtn = makeSpeedBtn("Slow",  -70, false)
+
+-- ══════════════════════════════════════
+--  크레딧
+-- ══════════════════════════════════════
+local creditLabel = Instance.new("TextLabel")
+creditLabel.Size                = UDim2.new(1,0,0,22)
+creditLabel.Position            = UDim2.new(0,0,1,-24)
+creditLabel.BackgroundTransparency = 1
+creditLabel.Text                = "[ Made By Null · V2.3 · CYBERPUNK ]"
+creditLabel.Font                = Enum.Font.Code
+creditLabel.TextSize            = 10
+creditLabel.TextColor3          = C.textDim
+creditLabel.TextXAlignment      = Enum.TextXAlignment.Center
+creditLabel.ZIndex              = 25
+creditLabel.Parent              = frame
+
+-- ══════════════════════════════════════
+--  속도 버튼 로직
+-- ══════════════════════════════════════
+local function setTypeSpeed(mode)
+    if mode == "Fast" then
+        TYPE_DELAY = TYPE_DELAY_FAST
+        fastSpeedBtn.BackgroundColor3 = C.neonCyan;  fastSpeedBtn.BackgroundTransparency = 0.1; fastSpeedBtn.TextColor3 = C.bg
+        slowSpeedBtn.BackgroundColor3 = C.btnDim;    slowSpeedBtn.BackgroundTransparency = 0.5; slowSpeedBtn.TextColor3 = C.textDim
+    else
+        TYPE_DELAY = TYPE_DELAY_SLOW
+        slowSpeedBtn.BackgroundColor3 = C.neonCyan;  slowSpeedBtn.BackgroundTransparency = 0.1; slowSpeedBtn.TextColor3 = C.bg
+        fastSpeedBtn.BackgroundColor3 = C.btnDim;    fastSpeedBtn.BackgroundTransparency = 0.5; fastSpeedBtn.TextColor3 = C.textDim
+    end
+end
+
+fastSpeedBtn.MouseEnter:Connect(function() playSound(hoverSound) end)
+slowSpeedBtn.MouseEnter:Connect(function() playSound(hoverSound) end)
+fastSpeedBtn.MouseButton1Click:Connect(function() playSound(clickSound); setTypeSpeed("Fast") end)
+slowSpeedBtn.MouseButton1Click:Connect(function() playSound(clickSound); setTypeSpeed("Slow") end)
+
+searchButton.MouseEnter:Connect(function()
+    TweenService:Create(searchButton, TweenInfo.new(0.12), {BackgroundColor3 = Color3.fromRGB(0,255,230), BackgroundTransparency=0}):Play()
+    playSound(hoverSound)
+end)
+searchButton.MouseLeave:Connect(function()
+    TweenService:Create(searchButton, TweenInfo.new(0.12), {BackgroundColor3 = C.neonCyan, BackgroundTransparency=0.1}):Play()
+end)
+
+-- ══════════════════════════════════════
+--  드래그
+-- ══════════════════════════════════════
+local dragging, dragInput, dragStart, startPos, dragTween = false
+
+dragArea.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = true; dragStart = input.Position; startPos = frame.Position
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then dragging = false end
+        end)
+    end
+end)
+dragArea.InputChanged:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+        dragInput = input
+    end
+end)
+UIS.InputChanged:Connect(function(input)
+    if input == dragInput and dragging then
+        local delta = input.Position - dragStart
+        local tp = UDim2.new(startPos.X.Scale, startPos.X.Offset+delta.X, startPos.Y.Scale, startPos.Y.Offset+delta.Y)
+        if dragTween then dragTween:Cancel() end
+        dragTween = TweenService:Create(frame, TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Position=tp})
+        dragTween:Play()
+    end
+end)
+
+-- ══════════════════════════════════════
+--  결과 카드 생성 (호버 애니메이션 강화)
+-- ══════════════════════════════════════
+local function clear()
+    for _, v in pairs(scrolling:GetChildren()) do
+        if v:IsA("Frame") then v:Destroy() end
+    end
+end
+
+-- 클릭 시 반짝이 스파크 효과
+local function spawnClickSpark(parent, posUDim2)
+    for i = 1, 6 do
+        local spark = Instance.new("Frame")
+        spark.Size              = UDim2.new(0,3,0,3)
+        spark.Position          = posUDim2 or UDim2.new(0.5,0,0.5,0)
+        spark.BackgroundColor3  = ({C.neonCyan, C.neonPink, C.neonYellow})[math.random(1,3)]
+        spark.BackgroundTransparency = 0
+        spark.BorderSizePixel   = 0
+        spark.ZIndex            = 50
+        spark.Parent            = parent
+        local sc = Instance.new("UICorner"); sc.CornerRadius = UDim.new(1,0); sc.Parent = spark
+        local dx = (math.random()-0.5)*60
+        local dy = (math.random()-0.5)*40 - 10
+        TweenService:Create(spark, TweenInfo.new(0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+            Position = UDim2.new(spark.Position.X.Scale, spark.Position.X.Offset + dx,
+                                 spark.Position.Y.Scale, spark.Position.Y.Offset + dy),
+            BackgroundTransparency = 1,
+            Size = UDim2.new(0,1,0,1),
+        }):Play()
+        task.delay(0.4, function() spark:Destroy() end)
+    end
+end
+
+local function createResult(word, isSpecial, orderIndex)
+    local itemFrame = Instance.new("Frame")
+    itemFrame.LayoutOrder         = orderIndex
+    itemFrame.Size                = UDim2.new(1,-4,0,50)
+    itemFrame.BackgroundColor3    = isSpecial and C.cardSpecial or C.card
+    itemFrame.BackgroundTransparency = 0.05
+    itemFrame.BorderSizePixel     = 0
+    itemFrame.ZIndex              = 25
+    itemFrame.Parent              = scrolling
+
+    local ifCorner = Instance.new("UICorner"); ifCorner.CornerRadius = UDim.new(0,10); ifCorner.Parent = itemFrame
+    local ifStroke = Instance.new("UIStroke")
+    ifStroke.Color       = isSpecial and C.neonPurple or C.stroke
+    ifStroke.Thickness   = 1
+    ifStroke.Transparency = isSpecial and 0.3 or 0.6
+    ifStroke.Parent      = itemFrame
+
+    -- 왼쪽 컬러 바
+    local bar = Instance.new("Frame")
+    bar.Size            = UDim2.new(0,3,0.65,0)
+    bar.Position        = UDim2.new(0,0,0.175,0)
+    bar.BackgroundColor3 = isSpecial and C.neonPurple or C.neonCyan
+    bar.BorderSizePixel = 0
+    bar.ZIndex          = 26
+    bar.Parent          = itemFrame
+    local bCorner = Instance.new("UICorner"); bCorner.CornerRadius = UDim.new(1,0); bCorner.Parent = bar
+
+    -- 단어 라벨
+    local wordLabel = Instance.new("TextLabel")
+    wordLabel.Size              = UDim2.new(1,-108,1,0)
+    wordLabel.Position          = UDim2.new(0,18,0,0)
+    wordLabel.BackgroundTransparency = 1
+    wordLabel.Text              = isSpecial and (word.."  ★") or word
+    wordLabel.Font              = Enum.Font.GothamMedium
+    wordLabel.TextSize          = 14
+    wordLabel.TextColor3        = isSpecial and C.textSpecial or C.textMain
+    wordLabel.TextWrapped       = true
+    wordLabel.TextXAlignment    = Enum.TextXAlignment.Left
+    wordLabel.ZIndex            = 26
+    wordLabel.Parent            = itemFrame
+
+    -- 조지기 버튼
+    local actionButton = Instance.new("TextButton")
+    actionButton.Size               = UDim2.new(0,70,0,30)
+    actionButton.Position           = UDim2.new(1,-82,0.5,-15)
+    actionButton.BackgroundColor3   = C.btnDim
+    actionButton.BackgroundTransparency = 0.2
+    actionButton.TextColor3         = isSpecial and C.neonPurple or C.neonCyan
+    actionButton.Text               = "조지기"
+    actionButton.Font               = Enum.Font.GothamBold
+    actionButton.TextSize           = 12
+    actionButton.ZIndex             = 27
+    actionButton.Parent             = itemFrame
+    local abCorner = Instance.new("UICorner"); abCorner.CornerRadius = UDim.new(0,8); abCorner.Parent = actionButton
+    local abStroke = Instance.new("UIStroke")
+    abStroke.Color       = isSpecial and C.neonPurple or C.neonCyan
+    abStroke.Thickness   = 1
+    abStroke.Transparency = 0.4
+    abStroke.Parent      = actionButton
+
+    -- ★ 호버: 카드 전체 올라오기 + 버튼 네온 글로우 강화
+    itemFrame.MouseEnter:Connect(function()
+        TweenService:Create(itemFrame, TweenInfo.new(0.15), {
+            BackgroundTransparency = 0,
+            Size = UDim2.new(1,0,0,52),
+        }):Play()
+        TweenService:Create(ifStroke, TweenInfo.new(0.15), {Transparency = 0}):Play()
+        TweenService:Create(actionButton, TweenInfo.new(0.15), {
+            BackgroundColor3 = isSpecial and C.neonPurple or C.neonCyan,
+            BackgroundTransparency = 0.05,
+            TextColor3 = C.bg,
+        }):Play()
+        playSound(hoverSound)
+    end)
+    itemFrame.MouseLeave:Connect(function()
+        TweenService:Create(itemFrame, TweenInfo.new(0.15), {
+            BackgroundTransparency = 0.05,
+            Size = UDim2.new(1,-4,0,50),
+        }):Play()
+        TweenService:Create(ifStroke, TweenInfo.new(0.15), {Transparency = isSpecial and 0.3 or 0.6}):Play()
+        TweenService:Create(actionButton, TweenInfo.new(0.15), {
+            BackgroundColor3 = C.btnDim,
+            BackgroundTransparency = 0.2,
+            TextColor3 = isSpecial and C.neonPurple or C.neonCyan,
+        }):Play()
+    end)
+
+    actionButton.MouseButton1Click:Connect(function()
+        playSound(clickSound)
+        spawnClickSpark(itemFrame, UDim2.new(1,-82,0.5,-15))
+        local chatBox = findChatBox()
+        if chatBox then
+            pcall(function() chatBox:CaptureFocus() end)
+            typeTextIntoBox(chatBox, word, function()
+                if AUTO_SUBMIT_ON_CLICK then pcall(function() chatBox:ReleaseFocus(true) end) end
+            end)
+        end
+    end)
+end
+
+-- ══════════════════════════════════════
+--  두음법칙
+-- ══════════════════════════════════════
+local I_CLASS_JUNG = {[2]=true,[6]=true,[7]=true,[12]=true,[17]=true,[20]=true}
+
+local function getDueumVariant(reqChar)
+    if not reqChar or reqChar == "" then return nil end
+    local firstChar; for _, cp in utf8.codes(reqChar) do firstChar = utf8.char(cp); break end
+    if not firstChar then return nil end
+    local code = utf8.codepoint(firstChar)
+    if code < 0xAC00 or code > 0xD7A3 then return nil end
+    local offset = code - 0xAC00
+    local jong = offset % 28
+    local jung = math.floor(offset / 28) % 21
+    local cho  = math.floor(offset / 28 / 21)
+    local newCho
+    if cho == 5 then newCho = I_CLASS_JUNG[jung] and 11 or 2
+    elseif cho == 2 and I_CLASS_JUNG[jung] then newCho = 11 end
+    if not newCho then return nil end
+    return utf8.char(0xAC00 + (newCho * 21 + jung) * 28 + jong)
+end
+
+-- ══════════════════════════════════════
+--  검색 업데이트
+-- ══════════════════════════════════════
+local function update()
+    local text = box.Text
+    clear()
+    if text == "" or currentCategory == "자동 입력" then return end
+    local cleanChar; for _, cp in utf8.codes(text) do cleanChar = utf8.char(cp); break end
+    local variant = getDueumVariant(cleanChar)
+    local variantText
+    if variant and cleanChar then variantText = variant .. string.sub(text, #cleanChar+1) end
+
+    local results = {}
+    for _, word in ipairs(words) do
+        local matches = string.sub(word,1,#text) == text
+        if not matches and variantText then matches = string.sub(word,1,#variantText) == variantText end
+        if matches then table.insert(results, word) end
+    end
+
+    local specials, normals = {}, {}
+    for _, w in ipairs(results) do
+        local isSpecial = false
+        for _, sw in ipairs(specialWords) do
+            if string.sub(w,-#sw) == sw then isSpecial = true; break end
+        end
+        if currentCategory == "단어" then
+            if isSpecial then table.insert(specials,w) else table.insert(normals,w) end
+        elseif currentCategory == "한 방" then
+            if isSpecial then table.insert(specials,w) end
+        elseif currentCategory == "긴거" then
+            if not isSpecial then
+                local wLen = 0
+                pcall(function() wLen = utf8.len(w) end)
+                if wLen == 0 then wLen = #w/3 end
+                if wLen >= 3 then table.insert(normals,w) end
+            end
+        end
+    end
+
+    table.sort(normals, function(a,b) return #a>#b end)
+    if currentCategory == "긴거" then table.sort(specials, function(a,b) return #a>#b end) end
+
+    local idx = 0
+    for _, item in ipairs(specials) do idx+=1; createResult(item, true,  idx) end
+    for _, item in ipairs(normals) do idx+=1; createResult(item, false, idx) end
+
+    task.defer(function()
+        scrolling.CanvasSize = UDim2.new(0,0,0,layout.AbsoluteContentSize.Y+10)
+    end)
+end
+
+searchButton.MouseButton1Click:Connect(function() playSound(clickSound); update() end)
+box.FocusLost:Connect(function(ep) if ep then update() end end)
+
+-- ══════════════════════════════════════
+--  탭 전환
+-- ══════════════════════════════════════
+local function switchTab(tabName)
+    local isMain = tabName == "Main"
+    mainTab.BackgroundColor3      = isMain and C.neonCyan or C.btnDim
+    mainTab.BackgroundTransparency = isMain and 0.15 or 0.5
+    mainTab.TextColor3            = isMain and C.neonCyan or C.textDim
+    mainTabStroke.Color           = isMain and C.neonCyan or C.textDim
+    mainTabStroke.Transparency    = isMain and 0.3 or 0.8
+
+    settingTab.BackgroundColor3      = (not isMain) and C.neonCyan or C.btnDim
+    settingTab.BackgroundTransparency = (not isMain) and 0.15 or 0.5
+    settingTab.TextColor3            = (not isMain) and C.neonCyan or C.textDim
+    settingTabStroke.Color           = (not isMain) and C.neonCyan or C.textDim
+    settingTabStroke.Transparency    = (not isMain) and 0.3 or 0.8
+
+    searchContainer.Visible = isMain
+    categoryBar.Visible     = isMain
+    divider.Visible         = isMain
+    settingsFrame.Visible   = not isMain
+    if isMain then
+        scrolling.Visible = currentCategory ~= "자동 입력"
+        botFrame.Visible  = currentCategory == "자동 입력"
+    else
+        scrolling.Visible = false; botFrame.Visible = false
+    end
+end
+
+mainTab.MouseButton1Click:Connect(function() playSound(clickSound); switchTab("Main") end)
+settingTab.MouseButton1Click:Connect(function() playSound(clickSound); switchTab("Setting") end)
+mainTab.MouseEnter:Connect(function() playSound(hoverSound) end)
+settingTab.MouseEnter:Connect(function() playSound(hoverSound) end)
+
+-- ══════════════════════════════════════
+--  카테고리 탭 전환
+-- ══════════════════════════════════════
+local function changeSubCategory(categoryName, targetBtn)
+    currentCategory = categoryName
+    playSound(clickSound)
+    for _, btn in ipairs({wordTab,oneShotTab,longTab,botCategoryTab}) do
+        btn.TextColor3 = C.textDim
+    end
+    targetBtn.TextColor3 = C.neonCyan
+
+    local textWidth = targetBtn.TextBounds.X
+    if textWidth == 0 then
+        local lens = {["단어"]=36,["한 방"]=44,["긴거"]=36,["자동"]=36}
+        textWidth = lens[categoryName] or 40
+    end
+    local targetX = targetBtn.Position.X.Offset + (targetBtn.Size.X.Offset - textWidth)/2
+    TweenService:Create(tabIndicator, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+        Size     = UDim2.new(0,textWidth,0,2),
+        Position = UDim2.new(0,targetX,1,-2),
+    }):Play()
+
+    if categoryName == "자동 입력" then
+        scrolling.Visible = false; botFrame.Visible = true
+    else
+        scrolling.Visible = true; botFrame.Visible = false; update()
+    end
+end
+
+wordTab.MouseButton1Click:Connect(function()    changeSubCategory("단어",    wordTab) end)
+oneShotTab.MouseButton1Click:Connect(function() changeSubCategory("한 방",   oneShotTab) end)
+longTab.MouseButton1Click:Connect(function()    changeSubCategory("긴거",    longTab) end)
+botCategoryTab.MouseButton1Click:Connect(function() changeSubCategory("자동 입력", botCategoryTab) end)
+
+-- ══════════════════════════════════════
+--  자동 입력 로직
+-- ══════════════════════════════════════
+local isAutoOn = false
+local autoUsedWords = {}
+local isReplying   = false
+local lastMyTurn   = false
+
+autoToggleBtn.MouseEnter:Connect(function()
+    TweenService:Create(autoToggleBtn, TweenInfo.new(0.12), {BackgroundColor3 = Color3.fromRGB(40,20,70)}):Play()
+    playSound(hoverSound)
+end)
+autoToggleBtn.MouseLeave:Connect(function()
+    local col = isAutoOn and Color3.fromRGB(50,10,80) or C.btnDim
+    TweenService:Create(autoToggleBtn, TweenInfo.new(0.12), {BackgroundColor3 = col}):Play()
+end)
+autoToggleBtn.MouseButton1Click:Connect(function()
+    playSound(clickSound)
+    isAutoOn = not isAutoOn
+    if isAutoOn then
+        autoToggleBtn.Text              = "끄기"
+        autoToggleBtn.BackgroundColor3  = Color3.fromRGB(50,10,80)
+        autoToggleBtn.TextColor3        = C.neonPurple
+        atStroke.Color                  = C.neonPink
+    else
+        autoToggleBtn.Text              = "켜기"
+        autoToggleBtn.BackgroundColor3  = C.btnDim
+        autoToggleBtn.TextColor3        = C.textDim
+        atStroke.Color                  = C.neonPurple
+        autoUsedWords = {}
+    end
+end)
+
+local function isMyTurn()
+    local gameGui = player.PlayerGui:FindFirstChild("GameGui")
+    if not gameGui then return false end
+    local lbl = gameGui:FindFirstChild("TimeLeftLabel")
+    if not lbl then return false end
+    local name = lbl.Text:match("^(.-)의 차례")
+    if not name then return false end
+    return name == player.Name or name == player.DisplayName
+end
+
+local function getRequiredChar()
+    local gameGui = player.PlayerGui:FindFirstChild("GameGui")
+    if not gameGui then return nil end
+    local triesFrame = gameGui:FindFirstChild("TriesFrame")
+    if not triesFrame then return nil end
+    local tipLabel = triesFrame:FindFirstChild("SpectatorTipLabel")
+    if not tipLabel then return nil end
+    local raw = tipLabel.Text:match("'(.-)'")
+    if not raw then return nil end
+    raw = raw:gsub("^%s+",""):gsub("%s+$","")
+    return raw ~= "" and raw or nil
+end
+
+local function isSpecialWord(w)
+    for _, sw in ipairs(specialWords) do if string.sub(w,-#sw)==sw then return true end end
+    return false
+end
+
+local function pickAutoWord(char)
+    local cleanChar; for _, cp in utf8.codes(char) do cleanChar = utf8.char(cp); break end
+    if not cleanChar then return nil end
+    local variant = getDueumVariant(cleanChar)
+    local sp, nm = {}, {}
+    for _, w in ipairs(words) do
+        local matches = string.sub(w,1,#cleanChar)==cleanChar
+        if not matches and variant then matches = string.sub(w,1,#variant)==variant end
+        if matches and not autoUsedWords[w] then
+            if isSpecialWord(w) then table.insert(sp,w) else table.insert(nm,w) end
+        end
+    end
+    if #sp > 0 then autoUsedWords[sp[1]]=true; return sp[1] end
+    if #nm > 0 then autoUsedWords[nm[1]]=true; return nm[1] end
+end
+
+task.spawn(function()
+    while true do
+        task.wait(0.2)
+        if not isAutoOn then lastMyTurn=false; continue end
+        local ok, myTurn = pcall(isMyTurn)
+        if not ok or not myTurn then lastMyTurn=false; continue end
+        if lastMyTurn or isReplying then continue end
+        lastMyTurn=true; isReplying=true
+        task.spawn(function()
+            local char = getRequiredChar()
+            if char then
+                local botWord = pickAutoWord(char)
+                if botWord then
+                    local chatBox = findChatBox()
+                    if chatBox then
+                        pcall(function() chatBox:CaptureFocus() end)
+                        typeTextIntoBox(chatBox, botWord, function()
+                            if AUTO_SUBMIT_ON_CLICK then pcall(function() chatBox:ReleaseFocus(true) end) end
+                        end)
+                    end
+                end
+            end
+            task.wait(1.5); isReplying=false
+        end)
+    end
+end)
+
+-- ══════════════════════════════════════
+--  인트로 오버레이
+-- ══════════════════════════════════════
+local introOverlay = Instance.new("Frame")
+introOverlay.Name               = "IntroOverlay"
+introOverlay.Size               = UDim2.new(1,0,1,0)
+introOverlay.BackgroundColor3   = Color3.fromRGB(4,4,10)
+introOverlay.BackgroundTransparency = 0
+introOverlay.BorderSizePixel    = 0
+introOverlay.ZIndex             = 100
+introOverlay.Parent             = frame
+local ioCorner = Instance.new("UICorner"); ioCorner.CornerRadius = UDim.new(0,18); ioCorner.Parent = introOverlay
+
+-- 인트로 배경 이미지 (★ 사이버 블루 틴트)
+local introBgImg = Instance.new("ImageLabel")
+introBgImg.Size               = UDim2.new(1,0,1,0)
+introBgImg.BackgroundTransparency = 1
+introBgImg.Image              = BG_IMAGE_ID
+introBgImg.ImageTransparency  = 0.45
+introBgImg.ImageColor3        = Color3.fromRGB(60,160,255)
+introBgImg.ScaleType          = Enum.ScaleType.Crop
+introBgImg.ZIndex             = 100
+introBgImg.Parent             = introOverlay
+local introBgCorner = Instance.new("UICorner"); introBgCorner.CornerRadius = UDim.new(0,18); introBgCorner.Parent = introBgImg
+
+-- 인트로 그라디언트 오버레이
+local introGradOverlay = Instance.new("Frame")
+introGradOverlay.Size               = UDim2.new(1,0,1,0)
+introGradOverlay.BackgroundColor3   = Color3.fromRGB(4,4,10)
+introGradOverlay.BackgroundTransparency = 0.3
+introGradOverlay.BorderSizePixel    = 0
+introGradOverlay.ZIndex             = 101
+introGradOverlay.Parent             = introOverlay
+local igoCorner = Instance.new("UICorner"); igoCorner.CornerRadius = UDim.new(0,18); igoCorner.Parent = introGradOverlay
+local igoGrad = Instance.new("UIGradient")
+igoGrad.Color = ColorSequence.new({
+    ColorSequenceKeypoint.new(0, Color3.fromRGB(0,20,40)),
+    ColorSequenceKeypoint.new(1, Color3.fromRGB(20,0,35)),
+})
+igoGrad.Rotation = 135; igoGrad.Parent = introGradOverlay
+
+-- "[SYS] 초기화 중..." 태그
+local introSysTag = Instance.new("TextLabel")
+introSysTag.Size            = UDim2.new(1,0,0,20)
+introSysTag.Position        = UDim2.new(0,0,0.5,-68)
+introSysTag.BackgroundTransparency = 1
+introSysTag.Text            = "[ SYSTEM BOOT ]"
+introSysTag.Font            = Enum.Font.Code
+introSysTag.TextSize        = 12
+introSysTag.TextColor3      = C.neonCyan
+introSysTag.TextTransparency = 1
+introSysTag.TextXAlignment  = Enum.TextXAlignment.Center
+introSysTag.ZIndex          = 103
+introSysTag.Parent          = introOverlay
+
+local introTitle = Instance.new("TextLabel")
+introTitle.Size             = UDim2.new(1,0,0,36)
+introTitle.Position         = UDim2.new(0,0,0.5,-44)
+introTitle.BackgroundTransparency = 1
+introTitle.Text             = "끝말잇기 V2.3"
+introTitle.Font             = Enum.Font.GothamBold
+introTitle.TextSize         = 30
+introTitle.TextColor3       = C.textMain
+introTitle.TextTransparency = 1
+introTitle.TextXAlignment   = Enum.TextXAlignment.Center
+introTitle.ZIndex           = 103
+introTitle.Parent           = introOverlay
+
+local introLine = Instance.new("Frame")
+introLine.Size              = UDim2.new(0,0,0,1)
+introLine.AnchorPoint       = Vector2.new(0.5,0.5)
+introLine.Position          = UDim2.new(0.5,0,0.5,-2)
+introLine.BackgroundColor3  = C.neonCyan
+introLine.BackgroundTransparency = 1
+introLine.BorderSizePixel   = 0
+introLine.ZIndex            = 103
+introLine.Parent            = introOverlay
+local ilCorner = Instance.new("UICorner"); ilCorner.CornerRadius = UDim.new(1,0); ilCorner.Parent = introLine
+local ilGrad = Instance.new("UIGradient"); ilGrad.Color = ColorSequence.new(C.neonCyan, C.neonPurple); ilGrad.Rotation=0; ilGrad.Parent=introLine
+
+local progressBarBack = Instance.new("Frame")
+progressBarBack.Size            = UDim2.new(0,200,0,4)
+progressBarBack.AnchorPoint     = Vector2.new(0.5,0.5)
+progressBarBack.Position        = UDim2.new(0.5,0,0.5,18)
+progressBarBack.BackgroundColor3 = Color3.fromRGB(20,20,40)
+progressBarBack.BorderSizePixel = 0
+progressBarBack.ZIndex          = 103
+progressBarBack.Parent          = introOverlay
+local pbbCorner = Instance.new("UICorner"); pbbCorner.CornerRadius = UDim.new(1,0); pbbCorner.Parent = progressBarBack
+
+local progressBarFill = Instance.new("Frame")
+progressBarFill.Size            = UDim2.new(0,0,1,0)
+progressBarFill.BackgroundColor3 = C.neonCyan
+progressBarFill.BorderSizePixel = 0
+progressBarFill.ZIndex          = 104
+progressBarFill.Parent          = progressBarBack
+local pbfCorner = Instance.new("UICorner"); pbfCorner.CornerRadius = UDim.new(1,0); pbfCorner.Parent = progressBarFill
+local pbfGrad = Instance.new("UIGradient"); pbfGrad.Color = ColorSequence.new(C.neonCyan, C.neonPurple); pbfGrad.Rotation=0; pbfGrad.Parent=progressBarFill
+
+local loadingLabel = Instance.new("TextLabel")
+loadingLabel.Size           = UDim2.new(1,0,0,16)
+loadingLabel.Position       = UDim2.new(0,0,0.5,32)
+loadingLabel.BackgroundTransparency = 1
+loadingLabel.Text           = "단어 불러오는 중..."
+loadingLabel.Font           = Enum.Font.Code
+loadingLabel.TextSize       = 12
+loadingLabel.TextColor3     = C.textDim
+loadingLabel.TextTransparency = 1
+loadingLabel.TextXAlignment = Enum.TextXAlignment.Center
+loadingLabel.ZIndex         = 103
+loadingLabel.Parent         = introOverlay
+
+-- ══════════════════════════════════════
+--  단어 로드
+-- ══════════════════════════════════════
+local fetchDone    = false
+local loadedChunks = 0
+local totalChunks  = #WORDS_URLS
+local wordSet      = {}
+
+task.spawn(function()
+    for _, url in ipairs(WORDS_URLS) do
+        task.spawn(function()
+            local success, content = pcall(function() return game:HttpGet(url) end)
+            if success and type(content) == "string" then
+                local pc = 0
+                for word in content:gmatch('"([^"]+)"') do
+                    word = word:match("^%s*(.-)%s*$")
+                    if word~="" and not wordSet[word] then wordSet[word]=true; table.insert(words,word) end
+                    pc+=1; if pc%1000==0 then task.wait() end
+                end
+                for line in content:gmatch("[^\r\n]+") do
+                    if not line:find('"') then
+                        local word = line:match("^%s*(.-)%s*$")
+                        if word~="" and not wordSet[word] then wordSet[word]=true; table.insert(words,word) end
+                    end
+                    pc+=1; if pc%1000==0 then task.wait() end
+                end
+            end
+            loadedChunks+=1
+            pcall(function()
+                loadingLabel.Text = string.format("[ LOADING... %d/%d ]", loadedChunks, totalChunks)
+                local progress = loadedChunks/totalChunks
+                TweenService:Create(progressBarFill, TweenInfo.new(0.2), {Size=UDim2.new(math.min(progress,0.95),0,1,0)}):Play()
+            end)
+            if loadedChunks >= totalChunks then fetchDone=true end
+        end)
+    end
+end)
+
+-- ══════════════════════════════════════
+--  인트로 애니메이션
+-- ══════════════════════════════════════
+task.spawn(function()
+    local fadeIn  = TweenInfo.new(0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+    local fadeOut = TweenInfo.new(0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+
+    TweenService:Create(introSysTag,  fadeIn, {TextTransparency=0}):Play()
+    task.wait(0.2)
+    TweenService:Create(introTitle,   fadeIn, {TextTransparency=0}):Play()
+    TweenService:Create(loadingLabel, fadeIn, {TextTransparency=0}):Play()
+    TweenService:Create(introLine, TweenInfo.new(0.6,Enum.EasingStyle.Quad,Enum.EasingDirection.Out), {
+        Size = UDim2.new(0,180,0,1), BackgroundTransparency=0
+    }):Play()
+    TweenService:Create(progressBarFill, TweenInfo.new(1.0,Enum.EasingStyle.Quad,Enum.EasingDirection.Out), {
+        Size = UDim2.new(0.1,0,1,0)
+    }):Play()
+
+    while not fetchDone do task.wait(0.1) end
+
+    loadingLabel.Text = string.format("[ COMPLETE — %d WORDS ]", #words)
+    TweenService:Create(progressBarFill, TweenInfo.new(0.3), {Size=UDim2.new(1,0,1,0)}):Play()
+    task.wait(0.6)
+
+    TweenService:Create(introSysTag,     fadeOut, {TextTransparency=1}):Play()
+    TweenService:Create(introTitle,      fadeOut, {TextTransparency=1}):Play()
+    TweenService:Create(introLine,       fadeOut, {BackgroundTransparency=1}):Play()
+    TweenService:Create(progressBarBack, fadeOut, {BackgroundTransparency=1}):Play()
+    TweenService:Create(progressBarFill, fadeOut, {BackgroundTransparency=1}):Play()
+    TweenService:Create(loadingLabel,    fadeOut, {TextTransparency=1}):Play()
+    TweenService:Create(introOverlay,    fadeOut, {BackgroundTransparency=1}):Play()
+    task.wait(0.4)
+    introOverlay:Destroy()
+
+    local expandTween = TweenService:Create(frame, TweenInfo.new(0.5,Enum.EasingStyle.Back,Enum.EasingDirection.Out), {Size=MAIN_FRAME_SIZE})
+    expandTween:Play()
+    expandTween.Completed:Wait()
+    frame.ClipsDescendants = false
+end)
+
+-- ══════════════════════════════════════
+--  런루프: 파티클 + 스캔라인 + 스트로크 펄스
+-- ══════════════════════════════════════
+local scanT    = 0
+local strokeT  = 0
+
+RunService.Heartbeat:Connect(function(dt)
+    -- 파티클 이동
+    for _, p in ipairs(particlePool) do
+        p.age += 1
+        local pos = p.dot.Position
+        local nx = pos.X.Scale + p.speedX
+        local ny = pos.Y.Scale + p.speedY
+        if ny < -0.02 then ny = 1.02 end
+        if nx < 0 then nx = 1 elseif nx > 1 then nx = 0 end
+        p.dot.Position = UDim2.new(nx, 0, ny, 0)
+        -- 깜빡임
+        if p.age % 40 == 0 then
+            local newTr = math.random(40,85)/100
+            TweenService:Create(p.dot, TweenInfo.new(0.4), {BackgroundTransparency=newTr}):Play()
+        end
+        if p.age > p.life then
+            p.age = 0
+            p.dot.Position = UDim2.new(math.random(), 0, 1.02, 0)
+            p.speedX = (math.random()-0.5)*0.0004
+            p.speedY = -math.random(1,3)*0.0002
+            p.life = math.random(60,180)
+        end
+    end
+
+    -- 스캔라인 아래로 흐르기
+    scanT += dt * 0.25
+    if scanT > 1.05 then scanT = -0.02 end
+    scanLine.Position = UDim2.new(0,0,scanT,0)
+
+    -- 외곽선 색상 펄스 (cyan ↔ purple)
+    strokeT += dt * 0.8
+    local t = (math.sin(strokeT)+1)/2
+    frameStroke.Color = C.neonCyan:Lerp(C.neonPurple, t)
+end)
